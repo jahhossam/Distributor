@@ -5,6 +5,7 @@ let contactsPage = 0;
 const PAGE_SIZE = 100;
 let lastExportRows = [];
 let lastExportPrefix = 'Lead';
+let selectedContacts = new Set();
 
 // ===== AUTH =====
 async function init() {
@@ -42,7 +43,7 @@ function showScreen(name) {
   if (name === 'contacts') loadContacts();
   if (name === 'groups') loadGroups();
   if (name === 'batches') loadBatches();
-  if (name === 'export') loadGroupsForExport();
+  if (name === 'export') { loadGroupsForExport(); previewExportCount(); }
 }
 
 function toast(msg, isError = false) {
@@ -62,6 +63,11 @@ async function refreshDashboard() {
   document.getElementById('stat-new').textContent = newC ?? 0;
   document.getElementById('stat-used').textContent = usedC ?? 0;
   document.getElementById('stat-groups').textContent = groupsC ?? 0;
+}
+
+// ===== HELPERS =====
+function sanitizeFilter(s) {
+  return (s || '').replace(/[,()%]/g, '').trim();
 }
 
 // ===== CSV PARSER =====
@@ -105,7 +111,7 @@ function findNumberColumn(header) {
   return header.length - 1;
 }
 
-// ===== IMPORT (optimized for large files) =====
+// ===== IMPORT =====
 async function handleImport() {
   const fileInput = document.getElementById('csv-file');
   const batchInput = document.getElementById('batch-name');
@@ -212,6 +218,7 @@ async function loadContacts(reset = true) {
     const row = document.createElement('div');
     row.className = 'contact-row';
     row.innerHTML = `
+      <input type="checkbox" class="check" data-id="${c.id}" ${selectedContacts.has(c.id) ? 'checked' : ''} onchange="toggleSelect('${c.id}', this.checked)">
       <div style="min-width:0;flex:1;">
         <div class="num">${c.number}</div>
         <div class="meta">${c.batch || '—'} · ${c.status} · exports: ${c.export_count}${c.sent_to_group ? ' · ' + c.sent_to_group : ''}</div>
@@ -221,9 +228,34 @@ async function loadContacts(reset = true) {
     list.appendChild(row);
   }
   document.getElementById('contacts-load-more').style.display = data.length === PAGE_SIZE ? 'block' : 'none';
+  updateSelectedCount();
 }
 
 function loadMoreContacts() { contactsPage++; loadContacts(false); }
+function toggleSelect(id, checked) { if (checked) selectedContacts.add(id); else selectedContacts.delete(id); updateSelectedCount(); }
+function selectAllContacts() { document.querySelectorAll('#contacts-list input.check').forEach(cb => { cb.checked = true; selectedContacts.add(cb.dataset.id); }); updateSelectedCount(); }
+function updateSelectedCount() { const el = document.getElementById('selected-count'); if (el) el.textContent = `${selectedContacts.size} selected`; }
+
+async function exportSelectedContacts() {
+  if (!selectedContacts.size) { toast('No contacts selected', true); return; }
+  const ids = Array.from(selectedContacts);
+  const { data, error } = await db.from('contacts').select('*').in('id', ids);
+  if (error) { toast(error.message, true); return; }
+  const prefix = prompt('Name prefix for VCF:', 'Lead') || 'Lead';
+  let vcf = '';
+  data.forEach((c, i) => {
+    const name = `${prefix} ${i + 1}`;
+    vcf += 'BEGIN:VCARD\r\nVERSION:3.0\r\n';
+    vcf += `FN:${name}\r\nN:${name};;;;\r\nTEL;TYPE=CELL:${c.number}\r\n`;
+    vcf += 'END:VCARD\r\n';
+  });
+  const blob = new Blob([vcf], { type: 'text/vcard;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = `selected_${Date.now()}.vcf`; a.click();
+  URL.revokeObjectURL(url);
+  toast(`Exported ${data.length} contacts as VCF`);
+}
 
 async function editContact(id) {
   const { data: c } = await db.from('contacts').select('*').eq('id', id).single();
@@ -250,30 +282,50 @@ async function loadGroupsForExport() {
   });
 }
 
+async function previewExportCount() {
+  const usedMode = document.getElementById('export-used').value;
+  const tagFilter = sanitizeFilter(document.getElementById('export-tag').value);
+  let q = db.from('contacts').select('*', { count: 'exact', head: true }).eq('status', 'active');
+  if (usedMode === 'new') q = q.eq('export_count', 0);
+  else if (usedMode === 'used') q = q.gt('export_count', 0);
+  if (tagFilter) q = q.or(`batch.ilike.%${tagFilter}%,tags.ilike.%${tagFilter}%`);
+  const { count, error } = await q;
+  if (error) return;
+  const el = document.getElementById('export-preview-count');
+  if (el) el.textContent = count ?? 0;
+}
+
 async function handleExport() {
   const usedMode = document.getElementById('export-used').value;
   const group = document.getElementById('export-group').value || null;
-  const tagFilter = document.getElementById('export-tag').value.trim();
+  const tagFilter = sanitizeFilter(document.getElementById('export-tag').value);
   const volume = parseInt(document.getElementById('export-volume').value, 10);
   const prefix = document.getElementById('export-name-prefix').value.trim() || 'Lead';
   if (!volume || volume < 1) { toast('Enter a valid volume', true); return; }
-  let q = db.from('contacts').select('*').eq('status', 'active').order('created_at', { ascending: true });
-  if (usedMode === 'new') q = q.eq('export_count', 0);
-  else if (usedMode === 'used') q = q.gt('export_count', 0);
-  if (tagFilter) q = q.ilike('tags', `%${tagFilter}%`);
-  const { data, error } = await q.limit(volume);
-  if (error) { toast(error.message, true); return; }
-  if (!data.length) { toast('No matching contacts', true); return; }
-  const { error: rpcErr } = await db.rpc('increment_export', {
-    contact_ids: data.map(c => c.id),
-    p_group: group
-  });
-  if (rpcErr) { toast('Update error: ' + rpcErr.message, true); return; }
-  lastExportRows = data;
-  lastExportPrefix = prefix;
-  document.getElementById('export-count').textContent = `${data.length} contacts${group ? ' → ' + group : ''}`;
-  document.getElementById('export-result').style.display = 'block';
-  toast(`Exported ${data.length}`);
+
+  document.getElementById('export-result').style.display = 'none';
+  const btn = document.getElementById('export-generate-btn');
+  btn.disabled = true; btn.textContent = 'Exporting...';
+
+  try {
+    let q = db.from('contacts').select('*').eq('status', 'active').order('created_at', { ascending: true });
+    if (usedMode === 'new') q = q.eq('export_count', 0);
+    else if (usedMode === 'used') q = q.gt('export_count', 0);
+    if (tagFilter) q = q.or(`batch.ilike.%${tagFilter}%,tags.ilike.%${tagFilter}%`);
+    const { data, error } = await q.limit(volume);
+    if (error) { toast(error.message, true); return; }
+    if (!data.length) { toast('No matching contacts — check preview count', true); return; }
+    const { error: rpcErr } = await db.rpc('increment_export', { contact_ids: data.map(c => c.id), p_group: group });
+    if (rpcErr) { toast('Update error: ' + rpcErr.message, true); return; }
+    lastExportRows = data;
+    lastExportPrefix = prefix;
+    document.getElementById('export-count').textContent = `${data.length} contacts${group ? ' → ' + group : ''}`;
+    document.getElementById('export-result').style.display = 'block';
+    toast(`Exported ${data.length}`);
+    previewExportCount();
+  } finally {
+    btn.disabled = false; btn.textContent = 'Generate Export';
+  }
 }
 
 function downloadExport() {
@@ -282,31 +334,28 @@ function downloadExport() {
   const blob = new Blob([csv], { type: 'text/csv' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = url;
-  a.download = `export_${Date.now()}.csv`;
-  a.click();
+  a.href = url; a.download = `export_${Date.now()}.csv`; a.click();
   URL.revokeObjectURL(url);
+}
+
+function buildVCF(rows, prefix) {
+  let vcf = '';
+  rows.forEach((c, i) => {
+    const name = `${prefix} ${i + 1}`;
+    vcf += 'BEGIN:VCARD\r\nVERSION:3.0\r\n';
+    vcf += `FN:${name}\r\nN:${name};;;;\r\nTEL;TYPE=CELL:${c.number}\r\n`;
+    vcf += 'END:VCARD\r\n';
+  });
+  return vcf;
 }
 
 function downloadVCF() {
   if (!lastExportRows.length) return;
-  const prefix = lastExportPrefix || 'Lead';
-  let vcf = '';
-  lastExportRows.forEach((c, i) => {
-    const name = `${prefix} ${i + 1}`;
-    vcf += 'BEGIN:VCARD\r\n';
-    vcf += 'VERSION:3.0\r\n';
-    vcf += `FN:${name}\r\n`;
-    vcf += `N:${name};;;;\r\n`;
-    vcf += `TEL;TYPE=CELL:${c.number}\r\n`;
-    vcf += 'END:VCARD\r\n';
-  });
+  const vcf = buildVCF(lastExportRows, lastExportPrefix || 'Lead');
   const blob = new Blob([vcf], { type: 'text/vcard;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = url;
-  a.download = `contacts_${Date.now()}.vcf`;
-  a.click();
+  a.href = url; a.download = `contacts_${Date.now()}.vcf`; a.click();
   URL.revokeObjectURL(url);
   toast(`Downloaded ${lastExportRows.length} contacts as VCF`);
 }
@@ -316,6 +365,8 @@ async function createGroup() {
   const name = document.getElementById('group-name').value.trim();
   const admins = document.getElementById('group-admins').value.trim();
   if (!name) { toast('Group name required', true); return; }
+  const { data: existing } = await db.from('groups').select('id').eq('name', name).limit(1);
+  if (existing && existing.length) { toast('Group name already exists', true); return; }
   const { error } = await db.from('groups').insert({ name, admins });
   if (error) { toast(error.message, true); return; }
   toast('Group created');
@@ -338,13 +389,26 @@ async function loadGroups() {
         <div>${g.name}</div>
         <div class="meta">${g.status} · admins: ${g.admins || '—'}</div>
       </div>
-      <div style="display:flex;gap:6px;flex-shrink:0;">
+      <div style="display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;">
         <button class="btn btn-secondary" style="padding:6px 8px;font-size:11px;" onclick="reAddGroup('${g.name.replace(/'/g, "\\'")}')">Re-add</button>
         <button class="btn btn-secondary" style="padding:6px 8px;font-size:11px;" onclick="editGroupName('${g.id}')">Rename</button>
+        <button class="btn btn-secondary" style="padding:6px 8px;font-size:11px;" onclick="toggleGroupStatus('${g.id}')">${g.status === 'active' ? 'Ban' : 'Activate'}</button>
       </div>
     `;
     list.appendChild(row);
   }
+}
+
+async function toggleGroupStatus(id) {
+  const { data: g } = await db.from('groups').select('*').eq('id', id).single();
+  if (!g) return;
+  const newStatus = g.status === 'active' ? 'banned' : 'active';
+  if (!confirm(`Set group "${g.name}" to ${newStatus}?`)) return;
+  const { error } = await db.from('groups').update({ status: newStatus }).eq('id', id);
+  if (error) { toast(error.message, true); return; }
+  toast(`Group set to ${newStatus}`);
+  loadGroups();
+  refreshDashboard();
 }
 
 async function editGroupName(id) {
@@ -352,6 +416,8 @@ async function editGroupName(id) {
   if (!g) return;
   const newName = prompt('New group name:', g.name);
   if (!newName || newName === g.name) return;
+  const { data: conflict } = await db.from('groups').select('id').eq('name', newName).limit(1);
+  if (conflict && conflict.length) { toast('Name already exists in another group', true); return; }
   const { error } = await db.from('groups').update({ name: newName }).eq('id', id);
   if (error) { toast(error.message, true); return; }
   await db.from('contacts').update({ sent_to_group: newName }).eq('sent_to_group', g.name);
@@ -363,15 +429,25 @@ async function reAddGroup(groupName) {
   const { data, error } = await db.from('contacts').select('*').eq('sent_to_group', groupName);
   if (error) { toast(error.message, true); return; }
   if (!data.length) { toast('No contacts sent to this group yet', true); return; }
+
+  const safeName = groupName.replace(/[^a-z0-9]/gi, '_');
+  // CSV
   const csv = 'number\n' + data.map(c => c.number).join('\n');
-  const blob = new Blob([csv], { type: 'text/csv' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `readd_${groupName.replace(/[^a-z0-9]/gi, '_')}_${Date.now()}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
-  toast(`Downloaded ${data.length} contacts`);
+  const csvBlob = new Blob([csv], { type: 'text/csv' });
+  const csvUrl = URL.createObjectURL(csvBlob);
+  const csvA = document.createElement('a');
+  csvA.href = csvUrl; csvA.download = `readd_${safeName}_${Date.now()}.csv`; csvA.click();
+  URL.revokeObjectURL(csvUrl);
+
+  // VCF — for direct contact import
+  const vcf = buildVCF(data, safeName);
+  const vcfBlob = new Blob([vcf], { type: 'text/vcard;charset=utf-8' });
+  const vcfUrl = URL.createObjectURL(vcfBlob);
+  const vcfA = document.createElement('a');
+  vcfA.href = vcfUrl; vcfA.download = `readd_${safeName}_${Date.now()}.vcf`; vcfA.click();
+  URL.revokeObjectURL(vcfUrl);
+
+  toast(`Downloaded ${data.length} contacts (CSV + VCF)`);
 }
 
 // ===== BATCHES =====
