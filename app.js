@@ -86,8 +86,18 @@ function parseCSV(text) {
   return rows;
 }
 
+// ===== XLSX PARSER =====
+async function parseXLSX(file) {
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: 'array' });
+  const sheet = workbook.Sheets[workbook.SheetNames[0]];
+  let rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '' });
+  rows = rows.map(r => (r || []).map(c => (c == null ? '' : String(c))));
+  return rows;
+}
+
 function findNumberColumn(header) {
-  const lower = header.map(h => h.toLowerCase().trim().replace(/^"|"$/g, ''));
+  const lower = header.map(h => String(h).toLowerCase().trim().replace(/^"|"$/g, ''));
   for (let i = 0; i < lower.length; i++) {
     if (lower[i].includes('number') || lower[i].includes('phone')) return i;
   }
@@ -99,13 +109,22 @@ async function handleImport() {
   const fileInput = document.getElementById('csv-file');
   const batchInput = document.getElementById('batch-name');
   const btn = document.getElementById('import-btn');
-  if (!fileInput.files.length) { toast('Select a CSV file', true); return; }
+  if (!fileInput.files.length) { toast('Select a file first', true); return; }
   btn.disabled = true; btn.textContent = 'Importing...';
   try {
-    const text = await fileInput.files[0].text();
-    const rows = parseCSV(text);
-    if (rows.length < 2) { toast('File empty or no data', true); return; }
+    const file = fileInput.files[0];
+    let rows;
+    if (file.name.toLowerCase().endsWith('.xlsx') || file.name.toLowerCase().endsWith('.xls')) {
+      rows = await parseXLSX(file);
+    } else {
+      const text = await file.text();
+      rows = parseCSV(text);
+    }
+
+    if (!rows || rows.length < 2) { toast('File empty or no data rows', true); return; }
+
     const numCol = findNumberColumn(rows[0]);
+    if (numCol < 0) { toast('No number/phone column found', true); return; }
 
     const { data: existing } = await db.from('contacts').select('number');
     const existingSet = new Set((existing || []).map(r => r.number));
@@ -114,9 +133,9 @@ async function handleImport() {
     const toInsert = [];
 
     for (let i = 1; i < rows.length; i++) {
-      stats.total++;
       const raw = (rows[i][numCol] || '').trim();
-      if (!raw) { stats.invalidFormat++; continue; }
+      if (!raw) continue;
+      stats.total++;
       let parsed;
       try { parsed = libphonenumber.parsePhoneNumber(raw); } catch (e) { stats.invalidFormat++; continue; }
       if (!parsed) { stats.invalidFormat++; continue; }
@@ -148,8 +167,12 @@ async function handleImport() {
     toast(`Imported ${imported} contacts`);
     fileInput.value = ''; batchInput.value = '';
     refreshDashboard();
-  } catch (e) { toast('Error: ' + e.message, true); }
-  finally { btn.disabled = false; btn.textContent = 'Import'; }
+  } catch (e) {
+    toast('Error: ' + e.message, true);
+    console.error(e);
+  } finally {
+    btn.disabled = false; btn.textContent = 'Import';
+  }
 }
 
 // ===== CONTACTS =====
