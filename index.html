@@ -43,6 +43,8 @@
     .login-box { width: 100%; max-width: 360px; }
     .hint { font-size: 11px; color: #64748b; margin-top: -6px; margin-bottom: 10px; }
     .empty { padding: 24px; text-align: center; color: #64748b; font-size: 13px; }
+    .btn-row { display: flex; gap: 8px; margin-top: 10px; }
+    .btn-row .btn { flex: 1; }
   </style>
 </head>
 <body>
@@ -142,13 +144,18 @@
       </select>
       <input type="text" id="export-tag" placeholder="Optional: filter by tag text">
       <input type="number" id="export-volume" placeholder="How many to export" min="1">
-      <p class="hint">If you pick a group, exported contacts are tagged to it (for re-add later).</p>
-      <button class="btn" onclick="handleExport()">Generate CSV</button>
+      <input type="text" id="export-name-prefix" placeholder="Contact name for VCF (e.g. Lead)" value="Lead">
+      <p class="hint">VCF contacts will be named "Prefix 1", "Prefix 2", etc. so WhatsApp can find them easily.</p>
+      <button class="btn" onclick="handleExport()">Generate Export</button>
     </div>
     <div id="export-result" class="card" style="display:none;">
       <h3>Ready</h3>
       <p id="export-count" style="font-size:20px;font-weight:700;color:#38bdf8;margin-bottom:10px;"></p>
-      <button class="btn" onclick="downloadExport()">Download CSV</button>
+      <div class="btn-row">
+        <button class="btn btn-secondary" onclick="downloadExport()">Download CSV</button>
+        <button class="btn" onclick="downloadVCF()">Download VCF</button>
+      </div>
+      <p class="hint" style="margin-top:10px;">CSV = backup/records. VCF = import to phone contacts for WhatsApp.</p>
     </div>
   </div>
 
