@@ -4,6 +4,7 @@ const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 let contactsPage = 0;
 const PAGE_SIZE = 100;
 let lastExportRows = [];
+let lastExportPrefix = 'Lead';
 
 // ===== AUTH =====
 async function init() {
@@ -239,6 +240,7 @@ async function handleExport() {
   const group = document.getElementById('export-group').value || null;
   const tagFilter = document.getElementById('export-tag').value.trim();
   const volume = parseInt(document.getElementById('export-volume').value, 10);
+  const prefix = document.getElementById('export-name-prefix').value.trim() || 'Lead';
   if (!volume || volume < 1) { toast('Enter a valid volume', true); return; }
   let q = db.from('contacts').select('*').eq('status', 'active').order('created_at', { ascending: true });
   if (usedMode === 'new') q = q.eq('export_count', 0);
@@ -253,6 +255,7 @@ async function handleExport() {
   });
   if (rpcErr) { toast('Update error: ' + rpcErr.message, true); return; }
   lastExportRows = data;
+  lastExportPrefix = prefix;
   document.getElementById('export-count').textContent = `${data.length} contacts${group ? ' → ' + group : ''}`;
   document.getElementById('export-result').style.display = 'block';
   toast(`Exported ${data.length}`);
@@ -268,6 +271,29 @@ function downloadExport() {
   a.download = `export_${Date.now()}.csv`;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+function downloadVCF() {
+  if (!lastExportRows.length) return;
+  const prefix = lastExportPrefix || 'Lead';
+  let vcf = '';
+  lastExportRows.forEach((c, i) => {
+    const name = `${prefix} ${i + 1}`;
+    vcf += 'BEGIN:VCARD\r\n';
+    vcf += 'VERSION:3.0\r\n';
+    vcf += `FN:${name}\r\n`;
+    vcf += `N:${name};;;;\r\n`;
+    vcf += `TEL;TYPE=CELL:${c.number}\r\n`;
+    vcf += 'END:VCARD\r\n';
+  });
+  const blob = new Blob([vcf], { type: 'text/vcard;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `contacts_${Date.now()}.vcf`;
+  a.click();
+  URL.revokeObjectURL(url);
+  toast(`Downloaded ${lastExportRows.length} contacts as VCF`);
 }
 
 // ===== GROUPS =====
