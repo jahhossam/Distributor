@@ -1,0 +1,351 @@
+const { createClient } = supabase;
+const db = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+let contactsPage = 0;
+const PAGE_SIZE = 100;
+let lastExportRows = [];
+
+// ===== AUTH =====
+async function init() {
+  const { data } = await db.auth.getSession();
+  if (data.session) showApp();
+  else document.getElementById('login-screen').style.display = 'flex';
+}
+
+async function handleLogin() {
+  const email = document.getElementById('login-email').value.trim();
+  const password = document.getElementById('login-password').value;
+  const errEl = document.getElementById('login-error');
+  errEl.style.display = 'none';
+  const { error } = await db.auth.signInWithPassword({ email, password });
+  if (error) { errEl.textContent = error.message; errEl.style.display = 'block'; return; }
+  showApp();
+}
+
+async function handleLogout() {
+  await db.auth.signOut();
+  location.reload();
+}
+
+function showApp() {
+  document.getElementById('login-screen').style.display = 'none';
+  document.getElementById('app-screen').style.display = 'block';
+  refreshDashboard();
+}
+
+// ===== NAV =====
+function showScreen(name) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById('screen-' + name).classList.add('active');
+  document.querySelectorAll('.nav button').forEach(b => b.classList.toggle('active', b.dataset.screen === name));
+  if (name === 'contacts') loadContacts();
+  if (name === 'groups') loadGroups();
+  if (name === 'batches') loadBatches();
+  if (name === 'export') loadGroupsForExport();
+}
+
+function toast(msg, isError = false) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = 'toast show' + (isError ? ' error' : '');
+  setTimeout(() => el.classList.remove('show'), 2500);
+}
+
+// ===== DASHBOARD =====
+async function refreshDashboard() {
+  const { count: total } = await db.from('contacts').select('*', { count: 'exact', head: true });
+  const { count: newC } = await db.from('contacts').select('*', { count: 'exact', head: true }).eq('export_count', 0);
+  const { count: usedC } = await db.from('contacts').select('*', { count: 'exact', head: true }).gt('export_count', 0);
+  const { count: groupsC } = await db.from('groups').select('*', { count: 'exact', head: true }).eq('status', 'active');
+  document.getElementById('stat-total').textContent = total ?? 0;
+  document.getElementById('stat-new').textContent = newC ?? 0;
+  document.getElementById('stat-used').textContent = usedC ?? 0;
+  document.getElementById('stat-groups').textContent = groupsC ?? 0;
+}
+
+// ===== CSV PARSER =====
+function parseCSV(text) {
+  if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+  text = text.replace(/^Ã¯Â»Â¿/, '');
+  const lines = text.split(/\r?\n/).filter(l => l.trim());
+  const rows = [];
+  for (const line of lines) {
+    const cells = [];
+    let cur = '', inQ = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQ && line[i+1] === '"') { cur += '"'; i++; }
+        else inQ = !inQ;
+      } else if (ch === ',' && !inQ) { cells.push(cur); cur = ''; }
+      else cur += ch;
+    }
+    cells.push(cur);
+    rows.push(cells);
+  }
+  return rows;
+}
+
+function findNumberColumn(header) {
+  const lower = header.map(h => h.toLowerCase().trim().replace(/^"|"$/g, ''));
+  for (let i = 0; i < lower.length; i++) {
+    if (lower[i].includes('number') || lower[i].includes('phone')) return i;
+  }
+  return header.length - 1;
+}
+
+// ===== IMPORT =====
+async function handleImport() {
+  const fileInput = document.getElementById('csv-file');
+  const batchInput = document.getElementById('batch-name');
+  const btn = document.getElementById('import-btn');
+  if (!fileInput.files.length) { toast('Select a CSV file', true); return; }
+  btn.disabled = true; btn.textContent = 'Importing...';
+  try {
+    const text = await fileInput.files[0].text();
+    const rows = parseCSV(text);
+    if (rows.length < 2) { toast('File empty or no data', true); return; }
+    const numCol = findNumberColumn(rows[0]);
+
+    const { data: existing } = await db.from('contacts').select('number');
+    const existingSet = new Set((existing || []).map(r => r.number));
+
+    const stats = { total: 0, valid: 0, wrongCountry: 0, invalidFormat: 0, duplicate: 0 };
+    const toInsert = [];
+
+    for (let i = 1; i < rows.length; i++) {
+      stats.total++;
+      const raw = (rows[i][numCol] || '').trim();
+      if (!raw) { stats.invalidFormat++; continue; }
+      let parsed;
+      try { parsed = libphonenumber.parsePhoneNumber(raw); } catch (e) { stats.invalidFormat++; continue; }
+      if (!parsed) { stats.invalidFormat++; continue; }
+      if (parsed.countryCallingCode !== '256') { stats.wrongCountry++; continue; }
+      if (!parsed.isValid()) { stats.invalidFormat++; continue; }
+      const normalized = parsed.number;
+      if (existingSet.has(normalized)) { stats.duplicate++; continue; }
+      stats.valid++;
+      toInsert.push(normalized);
+      existingSet.add(normalized);
+    }
+
+    const batchName = (batchInput.value.trim() || `batch_${Date.now()}`).replace(/\s+/g, '_');
+    let imported = 0;
+    for (let i = 0; i < toInsert.length; i += 500) {
+      const chunk = toInsert.slice(i, i + 500).map(n => ({ number: n, batch: batchName }));
+      const { error } = await db.from('contacts').insert(chunk);
+      if (error) { toast('Insert error: ' + error.message, true); break; }
+      imported += chunk.length;
+    }
+
+    document.getElementById('sum-total').textContent = stats.total;
+    document.getElementById('sum-valid').textContent = stats.valid;
+    document.getElementById('sum-wrong').textContent = stats.wrongCountry;
+    document.getElementById('sum-invalid').textContent = stats.invalidFormat;
+    document.getElementById('sum-dup').textContent = stats.duplicate;
+    document.getElementById('sum-imported').textContent = imported;
+    document.getElementById('import-summary').style.display = 'block';
+    toast(`Imported ${imported} contacts`);
+    fileInput.value = ''; batchInput.value = '';
+    refreshDashboard();
+  } catch (e) { toast('Error: ' + e.message, true); }
+  finally { btn.disabled = false; btn.textContent = 'Import'; }
+}
+
+// ===== CONTACTS =====
+async function loadContacts(reset = true) {
+  if (reset) { contactsPage = 0; document.getElementById('contacts-list').innerHTML = ''; }
+  const search = document.getElementById('contact-search').value.trim();
+  const status = document.getElementById('contact-status-filter').value;
+  const used = document.getElementById('contact-used-filter').value;
+  let q = db.from('contacts').select('*').order('created_at', { ascending: false });
+  if (search) q = q.or(`number.ilike.%${search}%,tags.ilike.%${search}%,batch.ilike.%${search}%`);
+  if (status) q = q.eq('status', status);
+  if (used === 'new') q = q.eq('export_count', 0);
+  if (used === 'used') q = q.gt('export_count', 0);
+  const from = contactsPage * PAGE_SIZE;
+  const to = from + PAGE_SIZE - 1;
+  const { data, error } = await q.range(from, to);
+  if (error) { toast(error.message, true); return; }
+  const list = document.getElementById('contacts-list');
+  if (reset && !data.length) { list.innerHTML = '<div class="empty">No contacts yet</div>'; return; }
+  for (const c of data) {
+    const row = document.createElement('div');
+    row.className = 'contact-row';
+    row.innerHTML = `
+      <div style="min-width:0;flex:1;">
+        <div class="num">${c.number}</div>
+        <div class="meta">${c.batch || '—'} · ${c.status} · exports: ${c.export_count}${c.sent_to_group ? ' · ' + c.sent_to_group : ''}</div>
+      </div>
+      <button class="btn btn-secondary" style="padding:6px 10px;font-size:11px;" onclick="editContact('${c.id}')">Edit</button>
+    `;
+    list.appendChild(row);
+  }
+  document.getElementById('contacts-load-more').style.display = data.length === PAGE_SIZE ? 'block' : 'none';
+}
+
+function loadMoreContacts() { contactsPage++; loadContacts(false); }
+
+async function editContact(id) {
+  const { data: c } = await db.from('contacts').select('*').eq('id', id).single();
+  if (!c) return;
+  const newTags = prompt('Tags:', c.tags || '');
+  if (newTags === null) return;
+  const newStatus = prompt('Status (active / do_not_add / invalid / cold_exit):', c.status);
+  if (newStatus === null) return;
+  if (!['active','do_not_add','invalid','cold_exit'].includes(newStatus)) { toast('Invalid status', true); return; }
+  const { error } = await db.from('contacts').update({ tags: newTags, status: newStatus }).eq('id', id);
+  if (error) toast(error.message, true);
+  else { toast('Updated'); loadContacts(); }
+}
+
+// ===== EXPORT =====
+async function loadGroupsForExport() {
+  const { data } = await db.from('groups').select('name').eq('status', 'active').order('name');
+  const sel = document.getElementById('export-group');
+  sel.innerHTML = '<option value="">— No group (raw export) —</option>';
+  (data || []).forEach(g => {
+    const opt = document.createElement('option');
+    opt.value = g.name; opt.textContent = g.name;
+    sel.appendChild(opt);
+  });
+}
+
+async function handleExport() {
+  const usedMode = document.getElementById('export-used').value;
+  const group = document.getElementById('export-group').value || null;
+  const tagFilter = document.getElementById('export-tag').value.trim();
+  const volume = parseInt(document.getElementById('export-volume').value, 10);
+  if (!volume || volume < 1) { toast('Enter a valid volume', true); return; }
+  let q = db.from('contacts').select('*').eq('status', 'active').order('created_at', { ascending: true });
+  if (usedMode === 'new') q = q.eq('export_count', 0);
+  else if (usedMode === 'used') q = q.gt('export_count', 0);
+  if (tagFilter) q = q.ilike('tags', `%${tagFilter}%`);
+  const { data, error } = await q.limit(volume);
+  if (error) { toast(error.message, true); return; }
+  if (!data.length) { toast('No matching contacts', true); return; }
+  const { error: rpcErr } = await db.rpc('increment_export', {
+    contact_ids: data.map(c => c.id),
+    p_group: group
+  });
+  if (rpcErr) { toast('Update error: ' + rpcErr.message, true); return; }
+  lastExportRows = data;
+  document.getElementById('export-count').textContent = `${data.length} contacts${group ? ' → ' + group : ''}`;
+  document.getElementById('export-result').style.display = 'block';
+  toast(`Exported ${data.length}`);
+}
+
+function downloadExport() {
+  if (!lastExportRows.length) return;
+  const csv = 'number\n' + lastExportRows.map(c => c.number).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `export_${Date.now()}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ===== GROUPS =====
+async function createGroup() {
+  const name = document.getElementById('group-name').value.trim();
+  const admins = document.getElementById('group-admins').value.trim();
+  if (!name) { toast('Group name required', true); return; }
+  const { error } = await db.from('groups').insert({ name, admins });
+  if (error) { toast(error.message, true); return; }
+  toast('Group created');
+  document.getElementById('group-name').value = '';
+  document.getElementById('group-admins').value = '';
+  loadGroups();
+}
+
+async function loadGroups() {
+  const { data, error } = await db.from('groups').select('*').order('created_at', { ascending: false });
+  if (error) { toast(error.message, true); return; }
+  const list = document.getElementById('groups-list');
+  list.innerHTML = '';
+  if (!data.length) { list.innerHTML = '<div class="empty">No groups yet</div>'; return; }
+  for (const g of data) {
+    const row = document.createElement('div');
+    row.className = 'contact-row';
+    row.innerHTML = `
+      <div style="min-width:0;flex:1;">
+        <div>${g.name}</div>
+        <div class="meta">${g.status} · admins: ${g.admins || '—'}</div>
+      </div>
+      <div style="display:flex;gap:6px;flex-shrink:0;">
+        <button class="btn btn-secondary" style="padding:6px 8px;font-size:11px;" onclick="reAddGroup('${g.name.replace(/'/g, "\\'")}')">Re-add</button>
+        <button class="btn btn-secondary" style="padding:6px 8px;font-size:11px;" onclick="editGroupName('${g.id}')">Rename</button>
+      </div>
+    `;
+    list.appendChild(row);
+  }
+}
+
+async function editGroupName(id) {
+  const { data: g } = await db.from('groups').select('*').eq('id', id).single();
+  if (!g) return;
+  const newName = prompt('New group name:', g.name);
+  if (!newName || newName === g.name) return;
+  const { error } = await db.from('groups').update({ name: newName }).eq('id', id);
+  if (error) { toast(error.message, true); return; }
+  await db.from('contacts').update({ sent_to_group: newName }).eq('sent_to_group', g.name);
+  toast('Renamed');
+  loadGroups();
+}
+
+async function reAddGroup(groupName) {
+  const { data, error } = await db.from('contacts').select('*').eq('sent_to_group', groupName);
+  if (error) { toast(error.message, true); return; }
+  if (!data.length) { toast('No contacts sent to this group yet', true); return; }
+  const csv = 'number\n' + data.map(c => c.number).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `readd_${groupName.replace(/[^a-z0-9]/gi, '_')}_${Date.now()}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+  toast(`Downloaded ${data.length} contacts`);
+}
+
+// ===== BATCHES =====
+async function loadBatches() {
+  const { data, error } = await db.from('contacts').select('batch');
+  if (error) { toast(error.message, true); return; }
+  const counts = {};
+  for (const r of data) {
+    const b = r.batch || '(unassigned)';
+    counts[b] = (counts[b] || 0) + 1;
+  }
+  const list = document.getElementById('batches-list');
+  list.innerHTML = '';
+  const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  if (!entries.length) { list.innerHTML = '<div class="empty">No batches yet</div>'; return; }
+  for (const [name, count] of entries) {
+    const row = document.createElement('div');
+    row.className = 'contact-row';
+    row.innerHTML = `
+      <div style="min-width:0;flex:1;">
+        <div>${name}</div>
+        <div class="meta">${count} contacts</div>
+      </div>
+      <button class="btn btn-secondary" style="padding:6px 8px;font-size:11px;" onclick="renameBatch('${name.replace(/'/g, "\\'")}')">Rename</button>
+    `;
+    list.appendChild(row);
+  }
+}
+
+async function renameBatch(oldName) {
+  const newName = prompt('New batch name:', oldName === '(unassigned)' ? '' : oldName);
+  if (!newName || newName === oldName) return;
+  let q = db.from('contacts').update({ batch: newName });
+  if (oldName === '(unassigned)') q = q.is('batch', null);
+  else q = q.eq('batch', oldName);
+  const { error } = await q;
+  if (error) toast(error.message, true);
+  else { toast('Renamed'); loadBatches(); }
+}
+
+init();
