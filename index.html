@@ -85,10 +85,10 @@
   </div>
 
   <div id="screen-import" class="screen">
-    <h2>Import CSV</h2>
+    <h2>Import CSV / XLSX</h2>
     <div class="card">
-      <p style="font-size:13px;color:#94a3b8;margin-bottom:12px;">Select BizPromo CSV. Only valid Ugandan numbers (+256, 9 digits) are kept. Duplicates skipped.</p>
-      <input type="file" id="csv-file" accept=".csv,.txt">
+      <p style="font-size:13px;color:#94a3b8;margin-bottom:12px;">Select BizPromo export (CSV, XLSX, or XLS). Only valid Ugandan numbers (+256, 9 digits) are kept. Duplicates skipped.</p>
+      <input type="file" id="csv-file" accept=".csv,.txt,.xlsx,.xls">
       <input type="text" id="batch-name" placeholder="Batch name (e.g. betting_001)">
       <p class="hint">Leave blank to auto-name with timestamp.</p>
       <button class="btn" id="import-btn" onclick="handleImport()">Import</button>
@@ -170,8 +170,9 @@
 
 <div id="toast" class="toast"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.47.0"></script>
 <script src="https://unpkg.com/libphonenumber-js@1.10.44/bundle/libphonenumber-js.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
 </body>
