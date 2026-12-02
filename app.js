@@ -105,13 +105,13 @@ function findNumberColumn(header) {
   return header.length - 1;
 }
 
-// ===== IMPORT =====
+// ===== IMPORT (optimized for large files) =====
 async function handleImport() {
   const fileInput = document.getElementById('csv-file');
   const batchInput = document.getElementById('batch-name');
   const btn = document.getElementById('import-btn');
   if (!fileInput.files.length) { toast('Select a file first', true); return; }
-  btn.disabled = true; btn.textContent = 'Importing...';
+  btn.disabled = true; btn.textContent = 'Reading file...';
   try {
     const file = fileInput.files[0];
     let rows;
@@ -121,20 +121,18 @@ async function handleImport() {
       const text = await file.text();
       rows = parseCSV(text);
     }
-
     if (!rows || rows.length < 2) { toast('File empty or no data rows', true); return; }
 
     const numCol = findNumberColumn(rows[0]);
     if (numCol < 0) { toast('No number/phone column found', true); return; }
 
-    const { data: existing } = await db.from('contacts').select('number');
-    const existingSet = new Set((existing || []).map(r => r.number));
-
     const stats = { total: 0, valid: 0, wrongCountry: 0, invalidFormat: 0, duplicate: 0 };
     const toInsert = [];
+    const seenInFile = new Set();
 
+    btn.textContent = 'Validating...';
     for (let i = 1; i < rows.length; i++) {
-      const raw = (rows[i][numCol] || '').trim();
+      const raw = (rows[i][numCol] || '').toString().trim();
       if (!raw) continue;
       stats.total++;
       let parsed;
@@ -143,20 +141,37 @@ async function handleImport() {
       if (parsed.countryCallingCode !== '256') { stats.wrongCountry++; continue; }
       if (!parsed.isValid()) { stats.invalidFormat++; continue; }
       const normalized = parsed.number;
-      if (existingSet.has(normalized)) { stats.duplicate++; continue; }
+      if (seenInFile.has(normalized)) { stats.duplicate++; continue; }
+      seenInFile.add(normalized);
       stats.valid++;
       toInsert.push(normalized);
-      existingSet.add(normalized);
+      if (i % 500 === 0) {
+        btn.textContent = `Validating ${i}/${rows.length}...`;
+        await new Promise(r => setTimeout(r, 0));
+      }
     }
 
     const batchName = (batchInput.value.trim() || `batch_${Date.now()}`).replace(/\s+/g, '_');
     let imported = 0;
+    const totalChunks = Math.ceil(toInsert.length / 500);
     for (let i = 0; i < toInsert.length; i += 500) {
       const chunk = toInsert.slice(i, i + 500).map(n => ({ number: n, batch: batchName }));
-      const { error } = await db.from('contacts').insert(chunk);
-      if (error) { toast('Insert error: ' + error.message, true); break; }
-      imported += chunk.length;
+      const chunkNum = Math.floor(i / 500) + 1;
+      btn.textContent = `Inserting ${chunkNum}/${totalChunks}...`;
+      const { data, error } = await db
+        .from('contacts')
+        .upsert(chunk, { onConflict: 'number', ignoreDuplicates: true })
+        .select('id');
+      if (error) {
+        console.error('Chunk failed:', chunkNum, error);
+        toast(`Chunk ${chunkNum} failed: ${error.message}`, true);
+      } else {
+        imported += (data || []).length;
+      }
+      await new Promise(r => setTimeout(r, 50));
     }
+
+    stats.duplicate += Math.max(0, stats.valid - imported);
 
     document.getElementById('sum-total').textContent = stats.total;
     document.getElementById('sum-valid').textContent = stats.valid;
