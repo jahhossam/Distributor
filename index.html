@@ -28,10 +28,13 @@
     .btn:active { opacity: 0.8; }
     .btn:disabled { background: #334155; color: #64748b; cursor: not-allowed; }
     .btn-secondary { background: #334155; color: #e2e8f0; }
+    .btn-row { display: flex; gap: 8px; margin-top: 10px; }
+    .btn-row .btn { flex: 1; }
     .contact-row { padding: 10px 12px; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; font-size: 13px; gap: 8px; }
     .contact-row:last-child { border-bottom: none; }
     .contact-row .num { font-family: monospace; font-size: 13px; }
     .contact-row .meta { font-size: 11px; color: #64748b; margin-top: 2px; }
+    .contact-row .check { flex-shrink: 0; }
     .list { max-height: 500px; overflow-y: auto; background: #1e293b; border-radius: 8px; border: 1px solid #334155; }
     .summary-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #334155; font-size: 13px; }
     .summary-row:last-child { border-bottom: none; }
@@ -43,8 +46,9 @@
     .login-box { width: 100%; max-width: 360px; }
     .hint { font-size: 11px; color: #64748b; margin-top: -6px; margin-bottom: 10px; }
     .empty { padding: 24px; text-align: center; color: #64748b; font-size: 13px; }
-    .btn-row { display: flex; gap: 8px; margin-top: 10px; }
-    .btn-row .btn { flex: 1; }
+    .count-badge { display: inline-block; background: #38bdf8; color: #0f172a; font-weight: 700; padding: 2px 8px; border-radius: 12px; font-size: 12px; }
+    .filter-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .filter-row > * { flex: 1; min-width: 120px; }
   </style>
 </head>
 <body>
@@ -91,8 +95,8 @@
     <div class="card">
       <p style="font-size:13px;color:#94a3b8;margin-bottom:12px;">Select BizPromo export (CSV, XLSX, or XLS). Only valid Ugandan numbers (+256, 9 digits) are kept. Duplicates skipped.</p>
       <input type="file" id="csv-file" accept=".csv,.txt,.xlsx,.xls">
-      <input type="text" id="batch-name" placeholder="Batch name (e.g. betting_001)">
-      <p class="hint">Leave blank to auto-name with timestamp.</p>
+      <input type="text" id="batch-name" placeholder="Batch name / tag (e.g. betting_001)">
+      <p class="hint">This becomes the searchable tag for this import.</p>
       <button class="btn" id="import-btn" onclick="handleImport()">Import</button>
     </div>
     <div id="import-summary" class="card" style="display:none;">
@@ -110,20 +114,25 @@
     <h2>Contacts</h2>
     <div class="card">
       <input type="text" id="contact-search" placeholder="Search number, tag, batch..." oninput="loadContacts()">
-      <div style="display:flex;gap:8px;">
-        <select id="contact-status-filter" onchange="loadContacts()" style="flex:1;">
+      <div class="filter-row">
+        <select id="contact-status-filter" onchange="loadContacts()">
           <option value="">All statuses</option>
           <option value="active">Active</option>
           <option value="do_not_add">Do not add</option>
           <option value="invalid">Invalid</option>
           <option value="cold_exit">Cold exit</option>
         </select>
-        <select id="contact-used-filter" onchange="loadContacts()" style="flex:1;">
+        <select id="contact-used-filter" onchange="loadContacts()">
           <option value="">All</option>
           <option value="new">New only</option>
           <option value="used">Used only</option>
         </select>
       </div>
+      <div class="btn-row">
+        <button class="btn btn-secondary" onclick="selectAllContacts()">Select all on page</button>
+        <button class="btn" onclick="exportSelectedContacts()">Export selected as VCF</button>
+      </div>
+      <p class="hint" id="selected-count" style="margin-top:6px;">0 selected</p>
     </div>
     <div id="contacts-list" class="list"></div>
     <div id="contacts-load-more" style="text-align:center;margin-top:8px;display:none;">
@@ -134,7 +143,7 @@
   <div id="screen-export" class="screen">
     <h2>Export</h2>
     <div class="card">
-      <select id="export-used">
+      <select id="export-used" onchange="previewExportCount()">
         <option value="new">New only (never exported)</option>
         <option value="used">Used only</option>
         <option value="any">Any</option>
@@ -142,11 +151,14 @@
       <select id="export-group">
         <option value="">— No group (raw export) —</option>
       </select>
-      <input type="text" id="export-tag" placeholder="Optional: filter by tag text">
-      <input type="number" id="export-volume" placeholder="How many to export" min="1">
+      <input type="text" id="export-tag" placeholder="Tag / batch filter (e.g. betting)" oninput="previewExportCount()">
+      <input type="number" id="export-volume" placeholder="How many to export" min="1" oninput="previewExportCount()">
       <input type="text" id="export-name-prefix" placeholder="Contact name for VCF (e.g. Lead)" value="Lead">
-      <p class="hint">VCF contacts will be named "Prefix 1", "Prefix 2", etc. so WhatsApp can find them easily.</p>
-      <button class="btn" onclick="handleExport()">Generate Export</button>
+      <p class="hint">VCF contacts will be named "Prefix 1", "Prefix 2", etc.</p>
+      <div class="card" style="background:#0f172a;margin-bottom:10px;">
+        <div style="font-size:13px;color:#94a3b8;">Matching contacts: <span id="export-preview-count" class="count-badge">0</span></div>
+      </div>
+      <button class="btn" id="export-generate-btn" onclick="handleExport()">Generate Export</button>
     </div>
     <div id="export-result" class="card" style="display:none;">
       <h3>Ready</h3>
