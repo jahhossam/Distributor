@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Distributor 001</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0f172a; color: #e2e8f0; min-height: 100vh; }
+    .header { background: #1e293b; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 10; border-bottom: 1px solid #334155; }
+    .header h1 { font-size: 16px; font-weight: 600; }
+    .header .logout { background: none; border: 1px solid #475569; color: #cbd5e1; padding: 4px 10px; border-radius: 4px; font-size: 12px; cursor: pointer; }
+    .nav { display: flex; overflow-x: auto; background: #1e293b; border-bottom: 1px solid #334155; }
+    .nav button { flex: 1; min-width: 72px; padding: 10px 6px; background: none; border: none; color: #94a3b8; font-size: 11px; font-weight: 500; cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap; }
+    .nav button.active { color: #38bdf8; border-bottom-color: #38bdf8; }
+    .screen { display: none; padding: 16px; max-width: 800px; margin: 0 auto; }
+    .screen.active { display: block; }
+    h2 { font-size: 18px; margin-bottom: 12px; color: #f1f5f9; }
+    h3 { font-size: 14px; margin-bottom: 10px; color: #cbd5e1; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 16px; margin-bottom: 12px; }
+    .stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .stat { background: #0f172a; border-radius: 6px; padding: 12px; }
+    .stat .value { font-size: 22px; font-weight: 700; color: #38bdf8; }
+    .stat .label { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+    input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="file"], select { width: 100%; padding: 10px 12px; background: #0f172a; border: 1px solid #334155; border-radius: 6px; color: #e2e8f0; margin-bottom: 10px; font-size: 14px; }
+    input:focus, select:focus { outline: none; border-color: #38bdf8; }
+    .btn { background: #38bdf8; color: #0f172a; border: none; padding: 10px 16px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 14px; }
+    .btn:active { opacity: 0.8; }
+    .btn:disabled { background: #334155; color: #64748b; cursor: not-allowed; }
+    .btn-secondary { background: #334155; color: #e2e8f0; }
+    .contact-row { padding: 10px 12px; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; font-size: 13px; gap: 8px; }
+    .contact-row:last-child { border-bottom: none; }
+    .contact-row .num { font-family: monospace; font-size: 13px; }
+    .contact-row .meta { font-size: 11px; color: #64748b; margin-top: 2px; }
+    .list { max-height: 500px; overflow-y: auto; background: #1e293b; border-radius: 8px; border: 1px solid #334155; }
+    .summary-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #334155; font-size: 13px; }
+    .summary-row:last-child { border-bottom: none; }
+    .summary-row .num { font-weight: 600; }
+    .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #1e293b; border: 1px solid #38bdf8; padding: 10px 16px; border-radius: 6px; font-size: 13px; z-index: 100; opacity: 0; transition: opacity 0.2s; max-width: 90%; }
+    .toast.show { opacity: 1; }
+    .toast.error { border-color: #ef4444; }
+    .login-screen { display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 20px; }
+    .login-box { width: 100%; max-width: 360px; }
+    .hint { font-size: 11px; color: #64748b; margin-top: -6px; margin-bottom: 10px; }
+    .empty { padding: 24px; text-align: center; color: #64748b; font-size: 13px; }
+  </style>
+</head>
+<body>
+
+<div id="login-screen" class="login-screen" style="display:none;">
+  <div class="login-box card">
+    <h2>Admin Login</h2>
+    <input type="email" id="login-email" placeholder="Email">
+    <input type="password" id="login-password" placeholder="Password">
+    <button class="btn" style="width:100%" onclick="handleLogin()">Log In</button>
+    <p id="login-error" style="color:#ef4444;font-size:12px;margin-top:10px;display:none;"></p>
+  </div>
+</div>
+
+<div id="app-screen" style="display:none;">
+  <div class="header">
+    <h1>Distributor 001</h1>
+    <button class="logout" onclick="handleLogout()">Logout</button>
+  </div>
+  <nav class="nav">
+    <button data-screen="dashboard" class="active" onclick="showScreen('dashboard')">Dashboard</button>
+    <button data-screen="import" onclick="showScreen('import')">Import</button>
+    <button data-screen="contacts" onclick="showScreen('contacts')">Contacts</button>
+    <button data-screen="export" onclick="showScreen('export')">Export</button>
+    <button data-screen="groups" onclick="showScreen('groups')">Groups</button>
+    <button data-screen="batches" onclick="showScreen('batches')">Batches</button>
+  </nav>
+
+  <div id="screen-dashboard" class="screen active">
+    <h2>Dashboard</h2>
+    <div class="card">
+      <div class="stat-grid">
+        <div class="stat"><div class="value" id="stat-total">—</div><div class="label">Total contacts</div></div>
+        <div class="stat"><div class="value" id="stat-new">—</div><div class="label">New (unexported)</div></div>
+        <div class="stat"><div class="value" id="stat-used">—</div><div class="label">Used</div></div>
+        <div class="stat"><div class="value" id="stat-groups">—</div><div class="label">Active groups</div></div>
+      </div>
+      <div style="margin-top:12px;"><button class="btn" onclick="refreshDashboard()">Refresh</button></div>
+    </div>
+  </div>
+
+  <div id="screen-import" class="screen">
+    <h2>Import CSV</h2>
+    <div class="card">
+      <p style="font-size:13px;color:#94a3b8;margin-bottom:12px;">Select BizPromo CSV. Only valid Ugandan numbers (+256, 9 digits) are kept. Duplicates skipped.</p>
+      <input type="file" id="csv-file" accept=".csv,.txt">
+      <input type="text" id="batch-name" placeholder="Batch name (e.g. betting_001)">
+      <p class="hint">Leave blank to auto-name with timestamp.</p>
+      <button class="btn" id="import-btn" onclick="handleImport()">Import</button>
+    </div>
+    <div id="import-summary" class="card" style="display:none;">
+      <h3>Import Summary</h3>
+      <div class="summary-row"><span>Total rows read</span><span class="num" id="sum-total">0</span></div>
+      <div class="summary-row"><span>Valid Ugandan numbers</span><span class="num" id="sum-valid" style="color:#22c55e;">0</span></div>
+      <div class="summary-row"><span>Discarded — wrong country</span><span class="num" id="sum-wrong" style="color:#f59e0b;">0</span></div>
+      <div class="summary-row"><span>Discarded — invalid format</span><span class="num" id="sum-invalid" style="color:#f59e0b;">0</span></div>
+      <div class="summary-row"><span>Duplicates skipped</span><span class="num" id="sum-dup" style="color:#94a3b8;">0</span></div>
+      <div class="summary-row"><span>Imported to database</span><span class="num" id="sum-imported" style="color:#38bdf8;">0</span></div>
+    </div>
+  </div>
+
+  <div id="screen-contacts" class="screen">
+    <h2>Contacts</h2>
+    <div class="card">
+      <input type="text" id="contact-search" placeholder="Search number, tag, batch..." oninput="loadContacts()">
+      <div style="display:flex;gap:8px;">
+        <select id="contact-status-filter" onchange="loadContacts()" style="flex:1;">
+          <option value="">All statuses</option>
+          <option value="active">Active</option>
+          <option value="do_not_add">Do not add</option>
+          <option value="invalid">Invalid</option>
+          <option value="cold_exit">Cold exit</option>
+        </select>
+        <select id="contact-used-filter" onchange="loadContacts()" style="flex:1;">
+          <option value="">All</option>
+          <option value="new">New only</option>
+          <option value="used">Used only</option>
+        </select>
+      </div>
+    </div>
+    <div id="contacts-list" class="list"></div>
+    <div id="contacts-load-more" style="text-align:center;margin-top:8px;display:none;">
+      <button class="btn btn-secondary" onclick="loadMoreContacts()">Load more</button>
+    </div>
+  </div>
+
+  <div id="screen-export" class="screen">
+    <h2>Export</h2>
+    <div class="card">
+      <select id="export-used">
+        <option value="new">New only (never exported)</option>
+        <option value="used">Used only</option>
+        <option value="any">Any</option>
+      </select>
+      <select id="export-group">
+        <option value="">— No group (raw export) —</option>
+      </select>
+      <input type="text" id="export-tag" placeholder="Optional: filter by tag text">
+      <input type="number" id="export-volume" placeholder="How many to export" min="1">
+      <p class="hint">If you pick a group, exported contacts are tagged to it (for re-add later).</p>
+      <button class="btn" onclick="handleExport()">Generate CSV</button>
+    </div>
+    <div id="export-result" class="card" style="display:none;">
+      <h3>Ready</h3>
+      <p id="export-count" style="font-size:20px;font-weight:700;color:#38bdf8;margin-bottom:10px;"></p>
+      <button class="btn" onclick="downloadExport()">Download CSV</button>
+    </div>
+  </div>
+
+  <div id="screen-groups" class="screen">
+    <h2>Groups</h2>
+    <div class="card">
+      <input type="text" id="group-name" placeholder="Group name (e.g. The Lucky Ones 4479)">
+      <input type="text" id="group-admins" placeholder="Admins (comma-separated numbers)">
+      <button class="btn" onclick="createGroup()">Create Group</button>
+    </div>
+    <div id="groups-list" class="list"></div>
+  </div>
+
+  <div id="screen-batches" class="screen">
+    <h2>Batches</h2>
+    <div id="batches-list" class="list"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://unpkg.com/libphonenumber-js@1.10.44/bundle/libphonenumber-js.min.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
