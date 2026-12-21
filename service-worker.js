@@ -10,6 +10,20 @@ self.addEventListener('fetch',event=>{
   const request=event.request;
   if(request.method!=='GET')return;
   const url=new URL(request.url);
+  if(request.destination==='script'&&['cdn.jsdelivr.net','unpkg.com'].includes(url.hostname)){
+    event.respondWith(caches.open(CACHE_NAME).then(async cache=>{
+      const cached=await cache.match(request);
+      try{
+        const response=await fetch(request);
+        if(response&&(response.ok||response.type==='opaque'))await cache.put(request,response.clone());
+        return response;
+      }catch(error){
+        if(cached)return cached;
+        throw error;
+      }
+    }));
+    return;
+  }
   if(url.origin!==self.location.origin)return;
   if(request.mode==='navigate'){
     event.respondWith(fetch(request).then(response=>{
