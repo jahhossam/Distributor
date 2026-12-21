@@ -3,6 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Distributor">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="apple-touch-icon" href="./icon.svg">
   <title>Distributor 001</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -66,6 +74,7 @@
 <div id="app-screen" style="display:none;">
   <div class="header">
     <h1>Distributor 001</h1>
+    <button id="install-app-btn" class="logout" type="button" style="display:none;margin-left:auto;margin-right:8px;border-color:#38bdf8;color:#7dd3fc;">Install App</button>
     <button class="logout" onclick="handleLogout()">Logout</button>
   </div>
   <nav class="nav">
@@ -209,5 +218,48 @@
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
+
+<script id="distributor-pwa">
+(function(){
+  let deferredInstallPrompt=null;
+  const installButton=document.getElementById('install-app-btn');
+  const isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent);
+  const isStandalone=window.matchMedia('(display-mode: standalone)').matches||window.navigator.standalone===true;
+  if(isStandalone){return;}
+  if(installButton){
+    installButton.style.display='inline-flex';
+    installButton.addEventListener('click',async function(){
+      if(deferredInstallPrompt){
+        deferredInstallPrompt.prompt();
+        const choice=await deferredInstallPrompt.userChoice;
+        deferredInstallPrompt=null;
+        installButton.style.display='none';
+        if(choice&&choice.outcome==='accepted')return;
+      }else if(isIOS){
+        alert('To install Distributor: tap the Share button in Safari, then choose “Add to Home Screen”.');
+      }else{
+        alert('To install Distributor, open your browser menu and choose “Install app” or “Add to Home screen”.');
+      }
+    });
+  }
+  window.addEventListener('beforeinstallprompt',function(event){
+    event.preventDefault();
+    deferredInstallPrompt=event;
+    if(installButton)installButton.style.display='inline-flex';
+  });
+  window.addEventListener('appinstalled',function(){
+    deferredInstallPrompt=null;
+    if(installButton)installButton.style.display='none';
+  });
+  if('serviceWorker' in navigator){
+    window.addEventListener('load',function(){
+      navigator.serviceWorker.register('./service-worker.js',{scope:'./'}).catch(function(error){
+        console.warn('Distributor offline shell could not be registered:',error);
+      });
+    });
+  }
+})();
+</script>
+
 </body>
 </html>
