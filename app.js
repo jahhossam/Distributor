@@ -43,6 +43,7 @@ function showScreen(name) {
   if (name === 'contacts') loadContacts();
   if (name === 'groups') loadGroups();
   if (name === 'batches') loadBatches();
+  if (name === 'history') loadExportHistory(true);
   if (name === 'export') { loadGroupsForExport(); previewExportCount(); }
 }
 
@@ -55,14 +56,15 @@ function toast(msg, isError = false) {
 
 // ===== DASHBOARD =====
 async function refreshDashboard() {
-  const { count: total } = await db.from('contacts').select('*', { count: 'exact', head: true });
-  const { count: newC } = await db.from('contacts').select('*', { count: 'exact', head: true }).eq('export_count', 0);
-  const { count: usedC } = await db.from('contacts').select('*', { count: 'exact', head: true }).gt('export_count', 0);
-  const { count: groupsC } = await db.from('groups').select('*', { count: 'exact', head: true }).eq('status', 'active');
+  const { count: total } = await db.from('contacts').select('id', { count: 'exact', head: true });
+  const { count: newC } = await db.from('contacts').select('id', { count: 'exact', head: true }).eq('export_count', 0).is('marketing_allocated_at', null);
+  const { count: usedC } = await db.from('contacts').select('id', { count: 'exact', head: true }).or('export_count.gt.0,marketing_allocated_at.not.is.null');
+  const { count: groupsC } = await db.from('groups').select('id', { count: 'exact', head: true }).eq('status', 'active');
   document.getElementById('stat-total').textContent = total ?? 0;
   document.getElementById('stat-new').textContent = newC ?? 0;
   document.getElementById('stat-used').textContent = usedC ?? 0;
   document.getElementById('stat-groups').textContent = groupsC ?? 0;
+}
 }
 
 // ===== HELPERS =====
@@ -206,8 +208,8 @@ async function loadContacts(reset = true) {
   let q = db.from('contacts').select('*').order('created_at', { ascending: false });
   if (search) q = q.or(`number.ilike.%${search}%,tags.ilike.%${search}%,batch.ilike.%${search}%`);
   if (status) q = q.eq('status', status);
-  if (used === 'new') q = q.eq('export_count', 0);
-  if (used === 'used') q = q.gt('export_count', 0);
+  if (used === 'new') q = q.eq('export_count', 0).is('marketing_allocated_at', null);
+  if (used === 'used') q = q.or('export_count.gt.0,marketing_allocated_at.not.is.null');
   const from = contactsPage * PAGE_SIZE;
   const to = from + PAGE_SIZE - 1;
   const { data, error } = await q.range(from, to);
@@ -218,7 +220,7 @@ async function loadContacts(reset = true) {
     const row = document.createElement('div');
     row.className = 'contact-row';
     row.innerHTML = `
-      <input type="checkbox" class="check" data-id="${c.id}" ${selectedContacts.has(c.id) ? 'checked' : ''} onchange="toggleSelect('${c.id}', this.checked)">
+      <input type="checkbox" class="check" data-id="${c.id}" ${selectedContacts.has(c.id) ? 'checked' : ''} ${Number(c.export_count)>0 || c.marketing_allocated_at ? 'disabled' : ''} onchange="toggleSelect('${c.id}', this.checked)">
       <div style="min-width:0;flex:1;">
         <div class="num">${c.number}</div>
         <div class="meta">${c.batch || '—'} · ${c.status} · exports: ${c.export_count}${c.sent_to_group ? ' · ' + c.sent_to_group : ''}</div>
@@ -233,28 +235,27 @@ async function loadContacts(reset = true) {
 
 function loadMoreContacts() { contactsPage++; loadContacts(false); }
 function toggleSelect(id, checked) { if (checked) selectedContacts.add(id); else selectedContacts.delete(id); updateSelectedCount(); }
-function selectAllContacts() { document.querySelectorAll('#contacts-list input.check').forEach(cb => { cb.checked = true; selectedContacts.add(cb.dataset.id); }); updateSelectedCount(); }
+function selectAllContacts() { document.querySelectorAll('#contacts-list input.check:not(:disabled)').forEach(cb => { cb.checked = true; selectedContacts.add(cb.dataset.id); }); updateSelectedCount(); }
 function updateSelectedCount() { const el = document.getElementById('selected-count'); if (el) el.textContent = `${selectedContacts.size} selected`; }
 
 async function exportSelectedContacts() {
-  if (!selectedContacts.size) { toast('No contacts selected', true); return; }
+  if (!selectedContacts.size) { toast('Select unexported contacts first', true); return; }
   const ids = Array.from(selectedContacts);
-  const { data, error } = await db.from('contacts').select('*').in('id', ids);
-  if (error) { toast(error.message, true); return; }
   const prefix = prompt('Name prefix for VCF:', 'Lead') || 'Lead';
-  let vcf = '';
-  data.forEach((c, i) => {
-    const name = `${prefix} ${i + 1}`;
-    vcf += 'BEGIN:VCARD\r\nVERSION:3.0\r\n';
-    vcf += `FN:${name}\r\nN:${name};;;;\r\nTEL;TYPE=CELL:${c.number}\r\n`;
-    vcf += 'END:VCARD\r\n';
-  });
+  const { data, error } = await db.rpc('distributor_export_contacts', { p_contact_ids: ids, p_group: null, p_tag: 'Selected contacts' });
+  if (error) { toast(error.message || 'Some selected contacts are no longer available. Refresh and try again.', true); return; }
+  const rows = data?.contacts || [];
+  if (!rows.length) { toast('No contacts were exported', true); return; }
+  lastExportRows = rows; lastExportPrefix = prefix;
+  const vcf = buildVCF(rows, prefix);
   const blob = new Blob([vcf], { type: 'text/vcard;charset=utf-8' });
   const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = `selected_${Date.now()}.vcf`; a.click();
+  const a = document.createElement('a'); a.href = url; a.download = 'selected_' + Date.now() + '.vcf'; a.click();
   URL.revokeObjectURL(url);
-  toast(`Exported ${data.length} contacts as VCF`);
+  selectedContacts.clear();
+  toast('Exported ' + rows.length + ' new contacts');
+  loadContacts(); refreshDashboard(); previewExportCount();
+}
 }
 
 async function editContact(id) {
@@ -283,49 +284,41 @@ async function loadGroupsForExport() {
 }
 
 async function previewExportCount() {
-  const usedMode = document.getElementById('export-used').value;
   const tagFilter = sanitizeFilter(document.getElementById('export-tag').value);
-  let q = db.from('contacts').select('*', { count: 'exact', head: true }).eq('status', 'active');
-  if (usedMode === 'new') q = q.eq('export_count', 0);
-  else if (usedMode === 'used') q = q.gt('export_count', 0);
-  if (tagFilter) q = q.or(`batch.ilike.%${tagFilter}%,tags.ilike.%${tagFilter}%`);
+  let q = db.from('contacts').select('id', { count: 'exact', head: true }).eq('status', 'active').eq('export_count', 0).is('marketing_allocated_at', null);
+  if (tagFilter) q = q.or('batch.ilike.%' + tagFilter + '%,tags.ilike.%' + tagFilter + '%');
   const { count, error } = await q;
   if (error) return;
   const el = document.getElementById('export-preview-count');
   if (el) el.textContent = count ?? 0;
 }
+}
 
 async function handleExport() {
-  const usedMode = document.getElementById('export-used').value;
   const group = document.getElementById('export-group').value || null;
   const tagFilter = sanitizeFilter(document.getElementById('export-tag').value);
   const volume = parseInt(document.getElementById('export-volume').value, 10);
   const prefix = document.getElementById('export-name-prefix').value.trim() || 'Lead';
   if (!volume || volume < 1) { toast('Enter a valid volume', true); return; }
-
   document.getElementById('export-result').style.display = 'none';
   const btn = document.getElementById('export-generate-btn');
   btn.disabled = true; btn.textContent = 'Exporting...';
-
   try {
-    let q = db.from('contacts').select('*').eq('status', 'active').order('created_at', { ascending: true });
-    if (usedMode === 'new') q = q.eq('export_count', 0);
-    else if (usedMode === 'used') q = q.gt('export_count', 0);
-    if (tagFilter) q = q.or(`batch.ilike.%${tagFilter}%,tags.ilike.%${tagFilter}%`);
-    const { data, error } = await q.limit(volume);
+    let q = db.from('contacts').select('id,number,batch,created_at').eq('status', 'active').eq('export_count', 0).is('marketing_allocated_at', null).order('created_at', { ascending: true });
+    if (tagFilter) q = q.or('batch.ilike.%' + tagFilter + '%,tags.ilike.%' + tagFilter + '%');
+    const { data: candidates, error } = await q.limit(volume);
     if (error) { toast(error.message, true); return; }
-    if (!data.length) { toast('No matching contacts — check preview count', true); return; }
-    const { error: rpcErr } = await db.rpc('increment_export', { contact_ids: data.map(c => c.id), p_group: group });
-    if (rpcErr) { toast('Update error: ' + rpcErr.message, true); return; }
-    lastExportRows = data;
-    lastExportPrefix = prefix;
-    document.getElementById('export-count').textContent = `${data.length} contacts${group ? ' → ' + group : ''}`;
+    if (!candidates?.length) { toast('No unexported contacts match these filters', true); return; }
+    const { data: result, error: rpcErr } = await db.rpc('distributor_export_contacts', { p_contact_ids: candidates.map(c => c.id), p_group: group, p_tag: tagFilter || null });
+    if (rpcErr) { toast(rpcErr.message || 'Export failed. Refresh and try again.', true); return; }
+    lastExportRows = result?.contacts || []; lastExportPrefix = prefix;
+    if (!lastExportRows.length) { toast('No contacts were exported', true); return; }
+    document.getElementById('export-count').textContent = lastExportRows.length + ' contacts' + (group ? ' → ' + group : '');
     document.getElementById('export-result').style.display = 'block';
-    toast(`Exported ${data.length}`);
-    previewExportCount();
-  } finally {
-    btn.disabled = false; btn.textContent = 'Generate Export';
-  }
+    toast('Exported ' + lastExportRows.length + ' new contacts');
+    previewExportCount(); refreshDashboard();
+  } finally { btn.disabled = false; btn.textContent = 'Generate Export'; }
+}
 }
 
 function downloadExport() {
@@ -390,7 +383,7 @@ async function loadGroups() {
         <div class="meta">${g.status} · admins: ${g.admins || '—'}</div>
       </div>
       <div style="display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;">
-        <button class="btn btn-secondary" style="padding:6px 8px;font-size:11px;" onclick="reAddGroup('${g.name.replace(/'/g, "\\'")}')">Re-add</button>
+        
         <button class="btn btn-secondary" style="padding:6px 8px;font-size:11px;" onclick="editGroupName('${g.id}')">Rename</button>
         <button class="btn btn-secondary" style="padding:6px 8px;font-size:11px;" onclick="toggleGroupStatus('${g.id}')">${g.status === 'active' ? 'Ban' : 'Activate'}</button>
       </div>
@@ -426,28 +419,8 @@ async function editGroupName(id) {
 }
 
 async function reAddGroup(groupName) {
-  const { data, error } = await db.from('contacts').select('*').eq('sent_to_group', groupName);
-  if (error) { toast(error.message, true); return; }
-  if (!data.length) { toast('No contacts sent to this group yet', true); return; }
-
-  const safeName = groupName.replace(/[^a-z0-9]/gi, '_');
-  // CSV
-  const csv = 'number\n' + data.map(c => c.number).join('\n');
-  const csvBlob = new Blob([csv], { type: 'text/csv' });
-  const csvUrl = URL.createObjectURL(csvBlob);
-  const csvA = document.createElement('a');
-  csvA.href = csvUrl; csvA.download = `readd_${safeName}_${Date.now()}.csv`; csvA.click();
-  URL.revokeObjectURL(csvUrl);
-
-  // VCF — for direct contact import
-  const vcf = buildVCF(data, safeName);
-  const vcfBlob = new Blob([vcf], { type: 'text/vcard;charset=utf-8' });
-  const vcfUrl = URL.createObjectURL(vcfBlob);
-  const vcfA = document.createElement('a');
-  vcfA.href = vcfUrl; vcfA.download = `readd_${safeName}_${Date.now()}.vcf`; vcfA.click();
-  URL.revokeObjectURL(vcfUrl);
-
-  toast(`Downloaded ${data.length} contacts (CSV + VCF)`);
+  toast('Contacts already exported to a group cannot be exported again.', true);
+}
 }
 
 // ===== BATCHES =====
@@ -486,6 +459,76 @@ async function renameBatch(oldName) {
   const { error } = await q;
   if (error) toast(error.message, true);
   else { toast('Renamed'); loadBatches(); }
+}
+
+
+ // ===== SHARED EXPORT HISTORY =====
+let exportHistoryOffset = 0;
+let exportHistoryTotal = 0;
+const EXPORT_HISTORY_PAGE_SIZE = 100;
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
+
+async function loadExportHistory(reset = true) {
+  const list = document.getElementById('export-history-list');
+  const more = document.getElementById('export-history-more');
+  if (!list) return;
+  if (reset) { exportHistoryOffset = 0; list.innerHTML = ''; }
+  list.insertAdjacentHTML('beforeend', '<div class="empty" id="history-loading">Loading export history…</div>');
+  const { data, error } = await db.rpc('distributor_export_history', { p_offset: exportHistoryOffset, p_limit: EXPORT_HISTORY_PAGE_SIZE });
+  document.getElementById('history-loading')?.remove();
+  if (error) { toast(error.message || 'Could not load export history', true); return; }
+  const batches = data?.batches || [];
+  exportHistoryTotal = Number(data?.total || 0);
+  if (reset && !batches.length) list.innerHTML = '<div class="empty">No export history yet</div>';
+  for (const b of batches) {
+    const row = document.createElement('div'); row.className = 'contact-row';
+    const title = b.channel === 'affiliate' ? 'Affiliate export' : 'Distributor export';
+    row.innerHTML = '<div style="min-width:0;flex:1;">' +
+      '<div style="font-weight:700;">' + title + ' · ' + Number(b.quantity || 0).toLocaleString() + ' contacts</div>' +
+      '<div class="meta">' + (b.channel === 'affiliate' ? 'Promo: ' + escapeHtml(b.affiliate_code || '—') : 'Promo: —') + ' · ' + escapeHtml(new Date(b.exported_at).toLocaleString()) + '</div>' +
+      '<div class="meta">' + (b.group_name ? 'Group: ' + escapeHtml(b.group_name) + ' · ' : '') + (b.tag_filter ? 'Tag: ' + escapeHtml(b.tag_filter) : '') + (b.is_legacy ? ' · Historical record' : '') + '</div>' +
+      '<div id="batch-contacts-' + b.id + '" style="display:none;margin-top:8px;font-size:11px;color:#cbd5e1;white-space:pre-wrap;"></div></div>' +
+      '<button class="btn btn-secondary" style="padding:6px 9px;font-size:11px;flex-shrink:0;" onclick="toggleExportBatchContacts(\'' + b.id + '\',this)">Contacts</button>';
+    list.appendChild(row);
+  }
+  exportHistoryOffset += batches.length;
+  more.style.display = exportHistoryOffset < exportHistoryTotal ? 'block' : 'none';
+}
+
+async function toggleExportBatchContacts(batchId, button) {
+  const target = document.getElementById('batch-contacts-' + batchId);
+  if (!target) return;
+  if (target.style.display === 'block') { target.style.display = 'none'; button.textContent = 'Contacts'; return; }
+  button.disabled = true; button.textContent = 'Loading…';
+  const { data, error } = await db.rpc('distributor_export_batch_contacts', { p_batch_id: batchId });
+  button.disabled = false; button.textContent = 'Hide';
+  if (error) { toast(error.message, true); return; }
+  target.textContent = (data || []).map((x,i) => (i+1) + '. ' + x.number + (x.source_batch ? ' · ' + x.source_batch : '')).join('\n') || 'No contact details recorded.';
+  target.style.display = 'block';
+}
+
+async function lookupContactExportHistory() {
+  const input = document.getElementById('export-history-phone');
+  const target = document.getElementById('contact-export-history-result');
+  const number = input.value.trim();
+  if (!number) { toast('Enter a phone number first', true); return; }
+  target.innerHTML = '<div class="empty">Searching…</div>';
+  const { data, error } = await db.rpc('distributor_contact_export_history', { p_number: number });
+  if (error) { target.textContent = error.message || 'Lookup failed'; return; }
+  if (!data?.found) { target.innerHTML = '<div class="empty">No contact found for ' + escapeHtml(data?.number || number) + '.</div>'; return; }
+  const events = data.history || [];
+  target.innerHTML = '<div class="card"><div style="font-weight:700;font-family:monospace;">' + escapeHtml(data.number) + '</div>' +
+    '<div class="meta">Status: ' + escapeHtml(data.status) + ' · Recorded export count: ' + Number(data.export_count || 0) + '</div>' +
+    '<div style="font-size:12px;font-weight:700;margin:12px 0 6px;">Export history (' + events.length + ' recorded events)</div>' +
+    (events.length ? events.map(e => '<div style="padding:9px 0;border-top:1px solid #334155;"><div style="font-weight:700;">' +
+      (e.channel === 'affiliate' ? 'Affiliate export' : 'Distributor export') + '</div><div class="meta">' +
+      (e.channel === 'affiliate' ? 'Promo code: ' + escapeHtml(e.affiliate_code || '—') : 'No affiliate promo code') + '</div><div class="meta">' +
+      escapeHtml(new Date(e.exported_at).toLocaleString()) + (e.is_legacy ? ' · Historical record' : '') + '</div>' +
+      (e.notes ? '<div class="meta">' + escapeHtml(e.notes) + '</div>' : '') + '</div>').join('') :
+      '<div class="empty">No export events are recorded for this contact.</div>') + '</div>';
 }
 
 init();
