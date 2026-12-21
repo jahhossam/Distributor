@@ -75,6 +75,7 @@
     <button data-screen="export" onclick="showScreen('export')">Export</button>
     <button data-screen="groups" onclick="showScreen('groups')">Groups</button>
     <button data-screen="batches" onclick="showScreen('batches')">Batches</button>
+    <button data-screen="history" onclick="showScreen('history')">Export History</button>
   </nav>
 
   <div id="screen-dashboard" class="screen active">
@@ -129,7 +130,7 @@
         </select>
       </div>
       <div class="btn-row">
-        <button class="btn btn-secondary" onclick="selectAllContacts()">Select all on page</button>
+        <button class="btn btn-secondary" onclick="selectAllContacts()">Select all unexported</button>
         <button class="btn" onclick="exportSelectedContacts()">Export selected as VCF</button>
       </div>
       <p class="hint" id="selected-count" style="margin-top:6px;">0 selected</p>
@@ -143,11 +144,7 @@
   <div id="screen-export" class="screen">
     <h2>Export</h2>
     <div class="card">
-      <select id="export-used" onchange="previewExportCount()">
-        <option value="new">New only (never exported)</option>
-        <option value="used">Used only</option>
-        <option value="any">Any</option>
-      </select>
+      <div style="font-size:12px;color:#94a3b8;margin-bottom:10px;">Only contacts never exported on either platform are available here.</div>
       <select id="export-group">
         <option value="">— No group (raw export) —</option>
       </select>
@@ -184,6 +181,24 @@
   <div id="screen-batches" class="screen">
     <h2>Batches</h2>
     <div id="batches-list" class="list"></div>
+  </div>
+
+  <div id="screen-history" class="screen">
+    <h2>Shared Export History</h2>
+    <div class="card">
+      <div style="font-size:12px;color:#94a3b8;margin-bottom:10px;">Every export from Distributor and every affiliate release is recorded here.</div>
+      <button class="btn btn-secondary" onclick="loadExportHistory(true)">Refresh history</button>
+    </div>
+    <div id="export-history-list" class="list"></div>
+    <div id="export-history-more" style="text-align:center;margin-top:8px;display:none;">
+      <button class="btn btn-secondary" onclick="loadExportHistory(false)">Load more history</button>
+    </div>
+    <h2 style="margin-top:22px;">Contact Export Lookup</h2>
+    <div class="card">
+      <input type="text" id="export-history-phone" placeholder="Enter contact number (e.g. 07XXXXXXXX or +256...)">
+      <button class="btn" onclick="lookupContactExportHistory()">Look up contact</button>
+    </div>
+    <div id="contact-export-history-result" class="list"></div>
   </div>
 </div>
 
