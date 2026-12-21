@@ -57,8 +57,8 @@ function toast(msg, isError = false) {
 // ===== DASHBOARD =====
 async function refreshDashboard() {
   const { count: total } = await db.from('contacts').select('id', { count: 'exact', head: true });
-  const { count: newC } = await db.from('contacts').select('id', { count: 'exact', head: true }).eq('export_count', 0).is('marketing_allocated_at', null);
-  const { count: usedC } = await db.from('contacts').select('id', { count: 'exact', head: true }).or('export_count.gt.0,marketing_allocated_at.not.is.null');
+  const { count: newC } = await db.from('contacts').select('id', { count: 'exact', head: true }).eq('export_count', 0).is('marketing_allocated_at', null).is('last_exported', null);
+  const { count: usedC } = await db.from('contacts').select('id', { count: 'exact', head: true }).or('export_count.gt.0,marketing_allocated_at.not.is.null,last_exported.not.is.null');
   const { count: groupsC } = await db.from('groups').select('id', { count: 'exact', head: true }).eq('status', 'active');
   document.getElementById('stat-total').textContent = total ?? 0;
   document.getElementById('stat-new').textContent = newC ?? 0;
@@ -207,8 +207,8 @@ async function loadContacts(reset = true) {
   let q = db.from('contacts').select('*').order('created_at', { ascending: false });
   if (search) q = q.or(`number.ilike.%${search}%,tags.ilike.%${search}%,batch.ilike.%${search}%`);
   if (status) q = q.eq('status', status);
-  if (used === 'new') q = q.eq('export_count', 0).is('marketing_allocated_at', null);
-  if (used === 'used') q = q.or('export_count.gt.0,marketing_allocated_at.not.is.null');
+  if (used === 'new') q = q.eq('export_count', 0).is('marketing_allocated_at', null).is('last_exported', null);
+  if (used === 'used') q = q.or('export_count.gt.0,marketing_allocated_at.not.is.null,last_exported.not.is.null');
   const from = contactsPage * PAGE_SIZE;
   const to = from + PAGE_SIZE - 1;
   const { data, error } = await q.range(from, to);
@@ -219,7 +219,7 @@ async function loadContacts(reset = true) {
     const row = document.createElement('div');
     row.className = 'contact-row';
     row.innerHTML = `
-      <input type="checkbox" class="check" data-id="${c.id}" ${selectedContacts.has(c.id) ? 'checked' : ''} ${Number(c.export_count)>0 || c.marketing_allocated_at ? 'disabled' : ''} onchange="toggleSelect('${c.id}', this.checked)">
+      <input type="checkbox" class="check" data-id="${c.id}" ${selectedContacts.has(c.id) ? 'checked' : ''} ${Number(c.export_count)>0 || c.marketing_allocated_at || c.last_exported ? 'disabled' : ''} onchange="toggleSelect('${c.id}', this.checked)">
       <div style="min-width:0;flex:1;">
         <div class="num">${c.number}</div>
         <div class="meta">${c.batch || '—'} · ${c.status} · exports: ${c.export_count}${c.sent_to_group ? ' · ' + c.sent_to_group : ''}</div>
@@ -283,7 +283,7 @@ async function loadGroupsForExport() {
 
 async function previewExportCount() {
   const tagFilter = sanitizeFilter(document.getElementById('export-tag').value);
-  let q = db.from('contacts').select('id', { count: 'exact', head: true }).eq('status', 'active').eq('export_count', 0).is('marketing_allocated_at', null);
+  let q = db.from('contacts').select('id', { count: 'exact', head: true }).eq('status', 'active').eq('export_count', 0).is('marketing_allocated_at', null).is('last_exported', null);
   if (tagFilter) q = q.or('batch.ilike.%' + tagFilter + '%,tags.ilike.%' + tagFilter + '%');
   const { count, error } = await q;
   if (error) return;
@@ -301,7 +301,7 @@ async function handleExport() {
   const btn = document.getElementById('export-generate-btn');
   btn.disabled = true; btn.textContent = 'Exporting...';
   try {
-    let q = db.from('contacts').select('id,number,batch,created_at').eq('status', 'active').eq('export_count', 0).is('marketing_allocated_at', null).order('created_at', { ascending: true });
+    let q = db.from('contacts').select('id,number,batch,created_at').eq('status', 'active').eq('export_count', 0).is('marketing_allocated_at', null).is('last_exported', null).order('created_at', { ascending: true });
     if (tagFilter) q = q.or('batch.ilike.%' + tagFilter + '%,tags.ilike.%' + tagFilter + '%');
     const { data: candidates, error } = await q.limit(volume);
     if (error) { toast(error.message, true); return; }
