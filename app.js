@@ -240,6 +240,7 @@ function updateSelectedCount() { const el = document.getElementById('selected-co
 async function exportSelectedContacts() {
   if (!selectedContacts.size) { toast('Select unexported contacts first', true); return; }
   const ids = Array.from(selectedContacts);
+  if (ids.length > 1000) { toast('Export up to 1000 contacts per batch.', true); return; }
   const prefix = prompt('Name prefix for VCF:', 'Lead') || 'Lead';
   const { data, error } = await db.rpc('distributor_export_contacts', { p_contact_ids: ids, p_group: null, p_tag: 'Selected contacts' });
   if (error) { toast(error.message || 'Some selected contacts are no longer available. Refresh and try again.', true); return; }
@@ -296,7 +297,7 @@ async function handleExport() {
   const tagFilter = sanitizeFilter(document.getElementById('export-tag').value);
   const volume = parseInt(document.getElementById('export-volume').value, 10);
   const prefix = document.getElementById('export-name-prefix').value.trim() || 'Lead';
-  if (!volume || volume < 1) { toast('Enter a valid volume', true); return; }
+  if (!volume || volume < 1 || volume > 1000) { toast('Enter a volume between 1 and 1000', true); return; }
   document.getElementById('export-result').style.display = 'none';
   const btn = document.getElementById('export-generate-btn');
   btn.disabled = true; btn.textContent = 'Exporting...';
