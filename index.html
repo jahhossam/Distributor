@@ -149,7 +149,7 @@
         <option value="">— No group (raw export) —</option>
       </select>
       <input type="text" id="export-tag" placeholder="Tag / batch filter (e.g. betting)" oninput="previewExportCount()">
-      <input type="number" id="export-volume" placeholder="How many to export" min="1" oninput="previewExportCount()">
+      <input type="number" id="export-volume" placeholder="How many to export (max 1000)" min="1" max="1000" oninput="previewExportCount()">
       <input type="text" id="export-name-prefix" placeholder="Contact name for VCF (e.g. Lead)" value="Lead">
       <p class="hint">VCF contacts will be named "Prefix 1", "Prefix 2", etc.</p>
       <div class="card" style="background:#0f172a;margin-bottom:10px;">
