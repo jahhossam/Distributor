@@ -65,7 +65,6 @@ async function refreshDashboard() {
   document.getElementById('stat-used').textContent = usedC ?? 0;
   document.getElementById('stat-groups').textContent = groupsC ?? 0;
 }
-}
 
 // ===== HELPERS =====
 function sanitizeFilter(s) {
@@ -256,7 +255,6 @@ async function exportSelectedContacts() {
   toast('Exported ' + rows.length + ' new contacts');
   loadContacts(); refreshDashboard(); previewExportCount();
 }
-}
 
 async function editContact(id) {
   const { data: c } = await db.from('contacts').select('*').eq('id', id).single();
@@ -292,7 +290,6 @@ async function previewExportCount() {
   const el = document.getElementById('export-preview-count');
   if (el) el.textContent = count ?? 0;
 }
-}
 
 async function handleExport() {
   const group = document.getElementById('export-group').value || null;
@@ -318,7 +315,6 @@ async function handleExport() {
     toast('Exported ' + lastExportRows.length + ' new contacts');
     previewExportCount(); refreshDashboard();
   } finally { btn.disabled = false; btn.textContent = 'Generate Export'; }
-}
 }
 
 function downloadExport() {
@@ -420,7 +416,6 @@ async function editGroupName(id) {
 
 async function reAddGroup(groupName) {
   toast('Contacts already exported to a group cannot be exported again.', true);
-}
 }
 
 // ===== BATCHES =====
